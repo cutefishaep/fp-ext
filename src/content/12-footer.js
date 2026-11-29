@@ -278,10 +278,10 @@
         buffer: msg.buffer,
         duration: msg.duration || 0,
         methodId: msg.methodId || 'fish',
-        compressMode: msg.compressMode || 'off',
+        compressMode: 'off',
         doBypass: msg.doBypass !== false,
         watermark: msg.watermark || '',
-        compressCfg: msg.compressConfig || null,
+        compressCfg: null,
         _tktk: _tktkShim,
         onProgress: emitProgress
       });

@@ -283,10 +283,6 @@
   font-variant-numeric: tabular-nums !important;
 }
 
-.m3-compress-card {
-  margin: 12px auto 0 auto !important;
-}
-
 .m3-bypass-card:hover {
   border-color: rgba(163, 219, 167, 0.45) !important;
   box-shadow: 0 6px 28px rgba(0, 0, 0, 0.55) !important;
@@ -541,17 +537,6 @@
   cursor: not-allowed !important;
 }
 
-.m3-compress-limit-note {
-  margin: 8px 0 0 !important;
-  padding: 8px 10px !important;
-  border-radius: 10px !important;
-  background: rgba(255, 183, 77, 0.14) !important;
-  color: #ffd180 !important;
-  font-size: 12px !important;
-  line-height: 1.4 !important;
-  font-weight: 500 !important;
-}
-
 /* Tulisan Credit di LUAR Container */
 .m3-bypass-credit {
   display: block !important;
@@ -747,7 +732,6 @@
 }
 
 .m3-bypass-card .m3-field.m3-hidden,
-.m3-bypass-card .m3-compress-limit-note.m3-hidden,
 .m3-bypass-card.m3-hidden,
 .m3-hidden {
   display: none !important;

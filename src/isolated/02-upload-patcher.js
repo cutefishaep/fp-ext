@@ -18,10 +18,7 @@
   const _webMethodsState = {
     status: '',
     defaultMethod: '',
-    defaultCompressMode: '1080p',
-    compressModes: [],
     modules: {},
-    compress: null,
     methods: [],
     loaded: false
   };
@@ -66,19 +63,11 @@
 
   const syncCardControlsFromState = () => {
     const toggle = document.getElementById('m3-bypass-toggle');
-    const compressToggle = document.getElementById('m3-compress-toggle');
-    const compressSection = document.getElementById('m3-compress-section');
-    const compressRow = document.getElementById('m3-compress-row');
-    const compressSwitch = document.getElementById('m3-compress-switch');
     const wmRow = document.getElementById('m3-watermark-row');
     const wmInput = document.getElementById('m3-watermark-input');
     const methodRow = document.getElementById('m3-method-row');
     const methodSwitch = document.getElementById('m3-method-switch');
     const enabled = isBypassUploadEnabled();
-    const compEnabled = typeof isCompressVideoEnabled === 'function' ? isCompressVideoEnabled() : true;
-    const activePreset = typeof getActiveCompressPreset === 'function' ? getActiveCompressPreset() : '1080p';
-    const mObj = getSelectedMethodObj();
-    const hideCompressSection = enabled && mObj && mObj.supportsCompress === false;
 
     if (toggle && toggle.checked !== enabled) {
       toggle.checked = enabled;
@@ -88,22 +77,6 @@
     }
     if (wmRow) {
       wmRow.classList.toggle('m3-hidden', !enabled);
-    }
-    if (compressSection) {
-      compressSection.classList.toggle('m3-hidden', Boolean(hideCompressSection));
-    }
-    if (compressToggle && compressToggle.checked !== compEnabled) {
-      compressToggle.checked = compEnabled;
-    }
-    if (compressRow) {
-      compressRow.classList.toggle('m3-hidden', !compEnabled);
-    }
-    if (compressSwitch) {
-      compressSwitch.querySelectorAll('.m3-method-pill').forEach((btn) => {
-        const active = btn.dataset.compressMode === activePreset;
-        btn.classList.toggle('is-active', active);
-        btn.setAttribute('aria-checked', active ? 'true' : 'false');
-      });
     }
     if (methodSwitch) {
       const cur = getSelectedMethodId();
@@ -368,8 +341,6 @@
     card.className = 'm3-bypass-card';
 
     const isEnabled = isBypassUploadEnabled();
-    const compEnabled = typeof isCompressVideoEnabled === 'function' ? isCompressVideoEnabled() : true;
-    const activePreset = typeof getActiveCompressPreset === 'function' ? getActiveCompressPreset() : '1080p';
     const currentWm = getBypassWatermark();
     const statusAtRender = getMethodStatus();
     const isWorking = statusAtRender === 'WORKING';
@@ -405,33 +376,7 @@
       </div>
     `;
 
-    const compressCard = document.createElement('div');
-    compressCard.id = 'm3-compress-section';
-    compressCard.className = 'm3-bypass-card m3-compress-card';
-    compressCard.innerHTML = `
-      <div class="m3-card-real-content">
-        <div class="m3-bypass-header">
-          <div class="m3-bypass-title-row">
-            <label class="m3-switch" for="m3-compress-toggle" title="Toggle Compression">
-              <input type="checkbox" id="m3-compress-toggle" ${compEnabled ? 'checked' : ''} />
-              <span class="m3-slider"></span>
-            </label>
-            <span class="m3-bypass-title">Compression</span>
-          </div>
-        </div>
-        <div class="m3-field ${compEnabled ? '' : 'm3-hidden'}" id="m3-compress-row">
-          <div class="m3-method-switch" id="m3-compress-switch" role="radiogroup" aria-label="Compression">
-            <button type="button" class="m3-method-pill ${activePreset === '720p' ? 'is-active' : ''}" data-compress-mode="720p" role="radio" aria-checked="${activePreset === '720p' ? 'true' : 'false'}">720P</button>
-            <button type="button" class="m3-method-pill ${activePreset === '1080p' ? 'is-active' : ''}" data-compress-mode="1080p" role="radio" aria-checked="${activePreset === '1080p' ? 'true' : 'false'}">1080P</button>
-          </div>
-          <p class="m3-compress-limit-note m3-hidden" id="m3-compress-limit-note"></p>
-        </div>
-      </div>
-    `;
-
     const toggle = card.querySelector('#m3-bypass-toggle');
-    const compressToggle = compressCard.querySelector('#m3-compress-toggle');
-    const compressSwitch = compressCard.querySelector('#m3-compress-switch');
     const methodSwitch = card.querySelector('#m3-method-switch');
     const wmInput = card.querySelector('#m3-watermark-input');
 
@@ -459,30 +404,7 @@
       syncCardControlsFromState();
     });
 
-    if (compressToggle) {
-      compressToggle.addEventListener('change', (e) => {
-        if (_compressLocked) {
-          e.target.checked = true;
-          return;
-        }
-        if (typeof setCompressVideoEnabled === 'function') setCompressVideoEnabled(e.target.checked);
-        syncCardControlsFromState();
-      });
-    }
-
     bindMethodPills(methodSwitch);
-
-    const bindCompressPills = (container) => {
-      if (!container) return;
-      container.querySelectorAll('.m3-method-pill').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const mode = btn.dataset.compressMode || _webMethodsState.defaultCompressMode || '1080p';
-          if (typeof setCompressMode === 'function') setCompressMode(mode);
-          syncCardControlsFromState();
-        });
-      });
-    };
-    bindCompressPills(compressSwitch);
 
     syncAllWebModules(getSelectedMethodId()).then((data) => {
       if (!data) return;
@@ -494,16 +416,6 @@
           return `<button type="button" class="m3-method-pill ${active ? 'is-active' : ''}" data-method-id="${escapeHtmlAttr(m.id)}" role="radio" aria-checked="${active ? 'true' : 'false'}">${escapeHtmlAttr(m.name || m.id)}</button>`;
         }).join('');
         bindMethodPills(sw);
-      }
-      const cSw = document.getElementById('m3-compress-switch');
-      const modes = Array.isArray(data.compressModes) ? data.compressModes.filter((cm) => cm.id !== 'off') : [];
-      if (cSw && modes.length) {
-        const curPreset = typeof getActiveCompressPreset === 'function' ? getActiveCompressPreset() : (_webMethodsState.defaultCompressMode || '1080p');
-        cSw.innerHTML = modes.map((cm) => {
-          const active = cm.id === curPreset;
-          return `<button type="button" class="m3-method-pill ${active ? 'is-active' : ''}" data-compress-mode="${escapeHtmlAttr(cm.id)}" role="radio" aria-checked="${active ? 'true' : 'false'}">${escapeHtmlAttr(cm.label || cm.id)}</button>`;
-        }).join('');
-        bindCompressPills(cSw);
       }
       updateMethodStatusBadge();
       syncCardControlsFromState();
@@ -530,8 +442,6 @@
       } catch (_) {}
     }
 
-    card.after(compressCard);
-
     let credit = document.getElementById('m3-bypass-credit');
     if (!credit) {
       credit = document.createElement('div');
@@ -539,7 +449,7 @@
       credit.className = 'm3-bypass-credit';
       credit.innerHTML = 'Thanks for <a href="https://www.tiktok.com/@itsmefachry" target="_blank" rel="noopener noreferrer">fachry</a> to help this method alive!';
     }
-    compressCard.after(credit);
+    card.after(credit);
     syncCardControlsFromState();
 
     log('Bypass Upload Card mounted (local extension mode)');
@@ -548,34 +458,6 @@
   let _activePatching = false;
   let _isHandingOver = false;
   let _proxyFileInput = null;
-  let _compressLocked = false;
-
-  const setCompressLimitLock = (locked, reasonText = '') => {
-    _compressLocked = Boolean(locked);
-    const compressToggle = document.getElementById('m3-compress-toggle');
-    const compressLabel = compressToggle ? compressToggle.closest('.m3-switch') : null;
-    const noteEl = document.getElementById('m3-compress-limit-note');
-
-    if (compressToggle) {
-      compressToggle.disabled = _compressLocked;
-    }
-    if (compressLabel) {
-      compressLabel.classList.toggle('is-locked', _compressLocked);
-    }
-    if (_compressLocked && typeof isCompressVideoEnabled === 'function' && !isCompressVideoEnabled()) {
-      if (typeof setCompressVideoEnabled === 'function') setCompressVideoEnabled(true);
-      syncCardControlsFromState();
-    }
-    if (noteEl) {
-      if (_compressLocked && reasonText) {
-        noteEl.textContent = reasonText;
-        noteEl.classList.remove('m3-hidden');
-      } else {
-        noteEl.textContent = '';
-        noteEl.classList.add('m3-hidden');
-      }
-    }
-  };
 
   const probeVideoDuration = (file) => new Promise((resolve) => {
     const v = document.createElement('video');
@@ -948,22 +830,13 @@
           fileSize: file.size,
           duration,
           methodId: getSelectedMethodId(),
-          compressMode: typeof getCompressMode === 'function' ? getCompressMode() : (_webMethodsState.defaultCompressMode || '1080p'),
+          compressMode: 'off',
           doBypass: isBypassUploadEnabled(),
           watermark: typeof getBypassWatermark === 'function' ? getBypassWatermark() : '',
-          compressConfig: _webMethodsState.compress,
+          compressConfig: null,
           buffer: ab
         }, window.location.origin, [ab]);
       });
-
-      if (pipeRes.limits?.exceedsLimit) {
-        setCompressLimitLock(
-          true,
-          pipeRes.limits.limitText || pipeRes.limits.reasons?.join(', ') || ''
-        );
-      } else {
-        setCompressLimitLock(false);
-      }
 
       const outName = file.name.replace(/\.[^.]+$/, '') + '.mp4';
       const workingFile = new File([pipeRes.buffer], outName, { type: 'video/mp4', lastModified: Date.now() });
@@ -988,7 +861,7 @@
 
   const DROPZONE_SELECTOR = '[data-e2e="select_video_container"], [data-e2e="select_video_button"], .upload-stage-btn';
 
-  const shouldInterceptUpload = () => isBypassUploadEnabled() || isCompressVideoEnabled();
+  const shouldInterceptUpload = () => isBypassUploadEnabled();
 
   const setupFileUploadInterceptor = () => {
     ['pointerdown', 'mousedown'].forEach((evtName) => {

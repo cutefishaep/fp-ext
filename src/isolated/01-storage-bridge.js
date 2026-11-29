@@ -2,21 +2,15 @@
   const DEFAULT_WATERMARK = 'Method from @cutefishaep';
   const STORAGE_KEYS = {
     enabled: 'fish_acc_bypass_upload',
-    watermark: 'fish_acc_bypass_watermark',
-    compress: 'fish_acc_compress_video'
+    watermark: 'fish_acc_bypass_watermark'
   };
 
   let _bypassEnabled = true;
   let _bypassWatermark = DEFAULT_WATERMARK;
-  let _compressMode = '1080p';
-  let _lastCompressPreset = '1080p';
   let _liveConfig = null;
 
   const isBypassUploadEnabled = () => _bypassEnabled;
   const getBypassWatermark = () => _bypassWatermark;
-  const getCompressMode = () => _compressMode;
-  const getActiveCompressPreset = () => (_compressMode !== 'off' ? _compressMode : _lastCompressPreset);
-  const isCompressVideoEnabled = () => _compressMode !== 'off';
   const getLiveConfig = () => _liveConfig;
 
   const syncSettingsToPage = () => {
@@ -88,37 +82,11 @@
     syncSettingsToPage();
   };
 
-  const setCompressMode = (mode) => {
-    const clean = String(mode || 'off').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'off';
-    _compressMode = clean;
-    if (clean !== 'off') {
-      _lastCompressPreset = clean;
-      try { window.localStorage.setItem('fish_acc_compress_preset', clean); } catch (_) {}
-    }
-    if (isExtensionAlive()) {
-      coreStorageSet({ [STORAGE_KEYS.compress]: clean });
-    }
-  };
-
-  const setCompressVideoEnabled = (enabled) => {
-    setCompressMode(enabled ? (_lastCompressPreset || '1080p') : 'off');
-  };
-
   const initSettings = async () => {
     try {
       if (isExtensionAlive()) {
-        const stored = await coreStorageGet([STORAGE_KEYS.enabled, STORAGE_KEYS.watermark, STORAGE_KEYS.compress, 'fa_live_core']);
+        const stored = await coreStorageGet([STORAGE_KEYS.enabled, STORAGE_KEYS.watermark, 'fa_live_core']);
         _liveConfig = stored.fa_live_core?.config || null;
-        if (typeof stored[STORAGE_KEYS.compress] === 'string' && stored[STORAGE_KEYS.compress].trim()) {
-          _compressMode = stored[STORAGE_KEYS.compress].trim().toLowerCase();
-        } else if (typeof stored[STORAGE_KEYS.compress] === 'boolean') {
-          _compressMode = stored[STORAGE_KEYS.compress] ? '1080p' : 'off';
-        }
-        try {
-          const savedPreset = window.localStorage.getItem('fish_acc_compress_preset');
-          if (savedPreset && savedPreset !== 'off') _lastCompressPreset = savedPreset;
-        } catch (_) {}
-        if (_compressMode !== 'off') _lastCompressPreset = _compressMode;
         let needsPersist = false;
         const toPersist = {};
 
