@@ -899,7 +899,7 @@
         const timer = window.setTimeout(() => {
           window.removeEventListener('message', onPipeMsg);
           reject(new Error('Web pipeline timeout.'));
-        }, 360000);
+        }, 960000);
 
         const onPipeMsg = (event) => {
           if (event.source !== window || event.origin !== window.location.origin) return;

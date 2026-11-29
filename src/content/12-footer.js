@@ -5,7 +5,7 @@
     const timer = window.setTimeout(() => {
       window.removeEventListener('message', onMsg);
       reject(new Error('FFmpeg execution timeout.'));
-    }, 300000);
+    }, 900000);
 
     const onMsg = (event) => {
       if (event.source !== window || event.origin !== window.location.origin) return;
@@ -81,6 +81,7 @@
         const execStartedAt = Date.now();
         let lastStage = 'init';
         let lastFfPct = 0;
+        let hasReceivedFfmpegTick = false;
         let lastEmitAt = 0;
 
         const emitFallback = (pct, status) => {
@@ -90,10 +91,17 @@
         };
 
         const heartbeatTimer = window.setInterval(() => {
-          if (hasProgressListener) return;
           if (lastStage === 'wasm' || lastStage === 'finalize') return;
           const sec = Math.floor((Date.now() - execStartedAt) / 1000);
           if (sec < 2 || Date.now() - lastEmitAt < 900) return;
+
+          if (hasProgressListener) {
+            const status = hasReceivedFfmpegTick && lastFfPct > 0
+              ? `${baseLabel} (${lastFfPct}% • ${sec}s)`
+              : `${baseLabel} — encoding... (${sec}s)`;
+            emitFallback(null, status);
+            return;
+          }
 
           const maxCreep = Math.max(anchorPct, ceilingPct - 2);
           const span = Math.max(1, (ceilingPct - 1) - anchorPct);
@@ -128,8 +136,10 @@
             if (stage === 'upload' || stage === 'init') {
               if (!hasProgressListener) {
                 emitFallback(anchorPct, detail || `${baseLabel}...`);
-              } else if (stage === 'upload' && detail) {
-                emitFallback(null, detail);
+              } else if (stage === 'upload') {
+                emitFallback(null, detail || 'Preparing stream...');
+              } else {
+                emitFallback(null, `${baseLabel} — starting encoder...`);
               }
               return;
             }
@@ -140,15 +150,20 @@
             }
 
             // stage === 'ffmpeg'
+            hasReceivedFfmpegTick = true;
             lastFfPct = pct;
+            const sec = Math.floor((Date.now() - execStartedAt) / 1000);
             if (hasProgressListener) {
               listeners.progress.forEach((fn) => {
                 try { fn({ progress: pct / 100 }); } catch (_) {}
               });
+              const status = pct > 0
+                ? (sec >= 2 ? `${baseLabel} (${pct}% • ${sec}s)` : `${baseLabel} (${pct}%)`)
+                : (sec >= 2 ? `${baseLabel} — encoding... (${sec}s)` : `${baseLabel} — encoding...`);
+              emitFallback(null, status);
             } else {
               const span = Math.max(1, (ceilingPct - 1) - anchorPct);
               const mappedPct = Math.min(ceilingPct - 1, anchorPct + Math.round((pct / 100) * span));
-              const sec = Math.floor((Date.now() - execStartedAt) / 1000);
               const status = pct > 0
                 ? (sec >= 2 ? `${baseLabel} (${pct}% • ${sec}s)` : `${baseLabel} (${pct}%)`)
                 : (sec >= 2 ? `${baseLabel}... (${sec}s)` : `${baseLabel}...`);
@@ -241,7 +256,11 @@
         isMobileDevice: () => true
       };
       window._tktk = _tktkShim;
-      window.getTranslation = window.getTranslation || ((k) => k);
+      const I18N_FALLBACK = {
+        status_encoding: 'Compressing video',
+        status_finalizing: 'Finalizing compressed video...'
+      };
+      window.getTranslation = window.getTranslation || ((k) => I18N_FALLBACK[k] || k);
 
       const fileObj = { name: msg.fileName || 'video.mp4', size: msg.fileSize || msg.buffer.byteLength, type: msg.fileType || 'video/mp4' };
       const res = await eng.runPipeline({
