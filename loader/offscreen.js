@@ -30,7 +30,7 @@
   };
 
   chrome.runtime.onConnect.addListener((port) => {
-    if (!port || port.name !== 'fa-ffmpeg-exec') return;
+    if (!port || (port.name !== 'fa-ffmpeg-exec' && port.name !== 'fa-ffmpeg-compress')) return;
 
     let inputName = 'input.mp4';
     let outputName = 'output.mp4';
@@ -69,7 +69,7 @@
         const onWorkerMsg = (e) => {
           const data = e.data;
           if (!data) return;
-          if (data.type === 'PROGRESS') {
+          if (data.type === 'PROGRESS' || data.type === 'LOG') {
             try { port.postMessage(data); } catch (_) {}
             return;
           }

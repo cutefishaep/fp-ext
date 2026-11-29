@@ -1,6 +1,6 @@
 
   // Bridge: ISOLATED world -> MAIN world (pure web engine + FFmpeg offscreen bridge)
-  const execFFmpegViaIsolated = (inputName, inputBytes, args, outputName, onProgress) => new Promise((resolve, reject) => {
+  const execFFmpegViaIsolated = (inputName, inputBytes, args, outputName, onProgress, onLog) => new Promise((resolve, reject) => {
     const reqId = 'ff_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
     const timer = window.setTimeout(() => {
       window.removeEventListener('message', onMsg);
@@ -11,6 +11,12 @@
       if (event.source !== window || event.origin !== window.location.origin) return;
       const msg = event.data;
       if (!msg || msg.source !== 'fish-acc-isolated' || msg.reqId !== reqId) return;
+      if (msg.type === 'FISH_FFMPEG_LOG') {
+        if (typeof onLog === 'function' && msg.message) {
+          onLog({ type: msg.stream || 'stderr', message: msg.message });
+        }
+        return;
+      }
       if (msg.type === 'FISH_FFMPEG_PROGRESS') {
         if (typeof onProgress === 'function') {
           onProgress({
@@ -169,6 +175,10 @@
                 : (sec >= 2 ? `${baseLabel}... (${sec}s)` : `${baseLabel}...`);
               emitFallback(mappedPct, status);
             }
+          }, (logEvt) => {
+            listeners.log.forEach((fn) => {
+              try { fn(logEvt); } catch (_) {}
+            });
           });
         } finally {
           window.clearInterval(heartbeatTimer);
@@ -243,8 +253,8 @@
         progressPercent: { set textContent(v) { emitProgress(parseInt(String(v), 10) || 0, null); } },
         statusText: { set innerHTML(v) { emitProgress(null, String(v || '').replace(/<[^>]+>/g, '').trim()); } },
         progressText: { set textContent(v) { emitProgress(null, String(v || '')); } },
-        log: () => {},
-        logSection: () => {},
+        log: (...args) => { try { console.log('[fish-acc][pipeline]', ...args); } catch (_) {} },
+        logSection: (title) => { try { console.log('[fish-acc][pipeline]', `=== ${title} ===`); } catch (_) {} },
         logEnd: () => {},
         appendToLogsEl: () => {},
         loadFFmpegLibraries: async () => true,

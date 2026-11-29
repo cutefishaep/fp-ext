@@ -647,7 +647,7 @@
     return bytes;
   };
 
-  const execFFmpegViaOffscreen = async ({ inputName, inputBytes, args, outputName }, onProgress = () => {}) => {
+  const execFFmpegViaOffscreen = async ({ inputName, inputBytes, args, outputName }, onProgress = () => {}, onLog = () => {}) => {
     const ensureRes = await new Promise((resolve) => {
       chrome.runtime.sendMessage({ type: 'ENSURE_OFFSCREEN' }, resolve);
     });
@@ -675,6 +675,13 @@
 
       port.onMessage.addListener((msg) => {
         if (!msg) return;
+        if (msg.type === 'LOG') {
+          if (msg.message) {
+            console.log('[fish-acc][ffmpeg]', msg.message);
+            onLog(msg);
+          }
+          return;
+        }
         if (msg.type === 'PROGRESS') {
           onProgress({
             stage: msg.stage || 'ffmpeg',
@@ -793,6 +800,16 @@
             stage: prog?.stage || 'ffmpeg',
             percent: Number(prog?.percent) || 0,
             detail: prog?.detail || ''
+          }, window.location.origin);
+        } catch (_) {}
+      }, (logMsg) => {
+        try {
+          window.postMessage({
+            source: 'fish-acc-isolated',
+            type: 'FISH_FFMPEG_LOG',
+            reqId: msg.reqId,
+            stream: logMsg?.stream || 'stderr',
+            message: logMsg?.message || ''
           }, window.location.origin);
         } catch (_) {}
       });

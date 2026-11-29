@@ -809,10 +809,10 @@ chrome.runtime.onConnect?.addListener((port) => {
 });
 
 chrome.runtime.onUserScriptConnect?.addListener((usPort) => {
-  if (!usPort || usPort.name !== 'fa-ffmpeg-compress') return;
+  if (!usPort || (usPort.name !== 'fa-ffmpeg-exec' && usPort.name !== 'fa-ffmpeg-compress')) return;
   let offPort = null;
   try {
-    offPort = chrome.runtime.connect({ name: 'fa-ffmpeg-compress' });
+    offPort = chrome.runtime.connect({ name: 'fa-ffmpeg-exec' });
   } catch (_) {
     try { usPort.disconnect(); } catch (_) {}
     return;

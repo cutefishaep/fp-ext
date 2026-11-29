@@ -122,6 +122,17 @@ self.onmessage = async (e) => {
     }
     try { core.FS.unlink('/' + outputName); } catch (_) {}
 
+    const emitLog = (message, stream = 'stderr') => {
+      if (!message) return;
+      self.postMessage({ type: 'LOG', stream, message: String(message) });
+    };
+
+    if (typeof core.setLogger === 'function') {
+      core.setLogger(({ type, message }) => {
+        emitLog(message, type || 'stderr');
+      });
+    }
+
     let lastProgressAt = 0;
     core.setProgress(({ progress }) => {
       const now = Date.now();
@@ -139,7 +150,9 @@ self.onmessage = async (e) => {
       return a;
     });
 
+    emitLog(`ffmpeg ${normArgs.join(' ')}`, 'info');
     const ret = core.exec(...normArgs);
+    emitLog(`exit code: ${ret}`, 'info');
 
     let outBytes = null;
     try {
