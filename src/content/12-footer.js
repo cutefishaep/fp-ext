@@ -96,10 +96,12 @@
           if (sec < 2 || Date.now() - lastEmitAt < 900) return;
 
           if (hasProgressListener) {
-            const status = hasReceivedFfmpegTick && lastFfPct > 0
-              ? `${baseLabel} (${lastFfPct}% • ${sec}s)`
-              : `${baseLabel} — encoding... (${sec}s)`;
-            emitFallback(null, status);
+            if (!hasReceivedFfmpegTick || lastFfPct === 0) {
+              const creepPct = Math.min(anchorPct + 4, anchorPct + Math.floor(sec / 3));
+              emitFallback(creepPct, `${baseLabel}... (${sec}s)`);
+            } else {
+              emitFallback(null, `${baseLabel}... (${sec}s)`);
+            }
             return;
           }
 
@@ -109,7 +111,7 @@
             ? Math.min(ceilingPct - 1, anchorPct + Math.round((lastFfPct / 100) * span))
             : Math.min(maxCreep, anchorPct + Math.floor(sec / 2));
           const status = lastFfPct > 0
-            ? `${baseLabel} (${lastFfPct}% • ${sec}s)`
+            ? `${baseLabel} (${lastFfPct}%)`
             : `${baseLabel}... (${sec}s)`;
           emitFallback(pct, status);
         }, 1000);
@@ -125,10 +127,10 @@
             if (stage === 'wasm') {
               const lower = detail.toLowerCase();
               const wasmLabel = lower.includes('verif')
-                ? 'Verifying FFmpeg engine...'
+                ? 'Verifying FFmpeg...'
                 : (detail && !lower.startsWith('downloading')
-                  ? `Downloading FFmpeg (${detail})...`
-                  : 'Downloading FFmpeg engine...');
+                  ? `Downloading FFmpeg (${detail})`
+                  : 'Downloading FFmpeg...');
               emitFallback(null, wasmLabel);
               return;
             }
@@ -137,15 +139,15 @@
               if (!hasProgressListener) {
                 emitFallback(anchorPct, detail || `${baseLabel}...`);
               } else if (stage === 'upload') {
-                emitFallback(null, detail || 'Preparing stream...');
+                emitFallback(null, detail || 'Preparing...');
               } else {
-                emitFallback(null, `${baseLabel} — starting encoder...`);
+                emitFallback(null, `${baseLabel}...`);
               }
               return;
             }
 
             if (stage === 'finalize') {
-              emitFallback(hasProgressListener ? null : ceilingPct, detail || 'Finalizing MP4 output...');
+              emitFallback(hasProgressListener ? null : ceilingPct, detail || 'Finalizing...');
               return;
             }
 
@@ -157,15 +159,13 @@
               listeners.progress.forEach((fn) => {
                 try { fn({ progress: pct / 100 }); } catch (_) {}
               });
-              const status = pct > 0
-                ? (sec >= 2 ? `${baseLabel} (${pct}% • ${sec}s)` : `${baseLabel} (${pct}%)`)
-                : (sec >= 2 ? `${baseLabel} — encoding... (${sec}s)` : `${baseLabel} — encoding...`);
+              const status = sec >= 2 ? `${baseLabel}... (${sec}s)` : `${baseLabel}...`;
               emitFallback(null, status);
             } else {
               const span = Math.max(1, (ceilingPct - 1) - anchorPct);
               const mappedPct = Math.min(ceilingPct - 1, anchorPct + Math.round((pct / 100) * span));
               const status = pct > 0
-                ? (sec >= 2 ? `${baseLabel} (${pct}% • ${sec}s)` : `${baseLabel} (${pct}%)`)
+                ? `${baseLabel} (${pct}%)`
                 : (sec >= 2 ? `${baseLabel}... (${sec}s)` : `${baseLabel}...`);
               emitFallback(mappedPct, status);
             }

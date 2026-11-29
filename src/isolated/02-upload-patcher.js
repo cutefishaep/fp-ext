@@ -690,7 +690,7 @@
           onProgress({
             stage: 'finalize',
             percent: 0,
-            detail: 'Finalizing MP4 output...'
+            detail: 'Finalizing...'
           });
           return;
         }
@@ -701,8 +701,8 @@
             stage: 'finalize',
             percent: pct,
             detail: outTotalChunks > 1
-              ? `Finalizing MP4 (${outChunks.length}/${outTotalChunks})...`
-              : 'Finalizing MP4 output...'
+              ? `Finalizing (${outChunks.length}/${outTotalChunks})...`
+              : 'Finalizing...'
           });
           return;
         }
@@ -728,7 +728,7 @@
       onProgress({
         stage: 'upload',
         percent: 0,
-        detail: totalChunks > 1 ? `Preparing stream (0/${totalChunks})...` : 'Preparing stream...'
+        detail: totalChunks > 1 ? `Preparing (0/${totalChunks})...` : 'Preparing...'
       });
       port.postMessage({
         type: 'INIT',
@@ -745,7 +745,7 @@
           onProgress({
             stage: 'upload',
             percent: Math.round(((i + 1) / totalChunks) * 100),
-            detail: `Preparing stream (${i + 1}/${totalChunks})...`
+            detail: `Preparing (${i + 1}/${totalChunks})...`
           });
         }
       }
@@ -753,7 +753,7 @@
       onProgress({
         stage: 'init',
         percent: 0,
-        detail: 'Starting FFmpeg...'
+        detail: 'Processing...'
       });
     });
   };
