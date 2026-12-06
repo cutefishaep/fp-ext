@@ -92,14 +92,14 @@ jobs:
               echo ""
             fi
             echo "### Instalasi"
-            echo "**Opsi 1 — Load Unpacked (\`loader.zip\`):**"
+            echo "**Opsi 1 - Load Unpacked (\`loader.zip\`):**"
             echo "1. Download \`loader.zip\`"
             echo "2. Extract ke folder baru"
-            echo "3. Buka \`chrome://extensions\` → aktifkan **Developer mode** → klik **Load unpacked** → pilih folder hasil extract"
+            echo "3. Buka \`chrome://extensions\` -> aktifkan **Developer mode** -> klik **Load unpacked** -> pilih folder hasil extract"
             echo ""
-            echo "**Opsi 2 — Paket CRX (\`loader.crx\`):**"
+            echo "**Opsi 2 - Paket CRX (\`loader.crx\`):**"
             echo "1. Download \`loader.crx\`"
-            echo "2. Buka \`chrome://extensions\` → aktifkan **Developer mode** → drag & drop file \`loader.crx\`"
+            echo "2. Buka \`chrome://extensions\` -> aktifkan **Developer mode** -> drag & drop file \`loader.crx\`"
             if [ -n "$PREV" ]; then
               echo ""
               echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/${PREV}...${TAG}"

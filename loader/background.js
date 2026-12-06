@@ -10,7 +10,12 @@
 
 const ALLOWED_STREAM_HOST_RE = /(?:^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|tiktokv\.com|byteoversea\.com|akamaized\.net|tiktok\.com|tikwm\.com)$/i;
 const ALLOWED_TIKWM_HOST_RE = /(?:^|\.)tikwm\.com$/i;
-const GITHUB_LATEST_RELEASE_URL = 'https://api.github.com/repos/cutefishaep/fp-ext/releases/latest';
+const GITHUB_REPO_SLUG = 'cutefishaep/fp-ext';
+const GITHUB_RELEASES_WEB_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases`;
+const GITHUB_LATEST_WEB_URL = `${GITHUB_RELEASES_WEB_URL}/latest`;
+const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/latest`;
+const JSDELIVR_CORE_CONFIG_URL = `https://cdn.jsdelivr.net/gh/${GITHUB_REPO_SLUG}@latest/src/core-config.json`;
+const UPDATE_STATUS_CACHE_TTL_MS = 5 * 60 * 1000;
 const TIKTOK_STUDIO_URL_RE = /^https:\/\/([^/]+\.)?tiktok\.com\/(tiktokstudio(\/|$|\?|#)|upload(\/|$|\?|#))/i;
 const SESSION_TABS_KEY = 'fa_verified_tabs';
 const LOCAL_UPDATE_CACHE_KEY = 'fa_update_cache';
@@ -340,9 +345,212 @@ const verifyExtractedEntry = async (bytes, name, integrityFiles, meta) => {
   return { text: new TextDecoder().decode(bytes), sha: actualSha };
 };
 
-const handleCheckAndVerifyUpdate = async (onProgress = () => {}) => {
+const verifyAndSyncCachedLiveCore = async (liveCore, meta) => {
+  const cachedChecks = [
+    { key: 'css', shaKey: 'cssSha256', label: 'content.css (cached)' },
+    { key: 'contentJs', shaKey: 'contentJsSha256', label: 'content.js (cached)' },
+    { key: 'isolatedJs', shaKey: 'isolatedJsSha256', label: 'isolated.js (cached)' }
+  ];
+  for (const item of cachedChecks) {
+    const text = liveCore?.[item.key];
+    const expected = liveCore?.[item.shaKey];
+    if (text && expected) {
+      const actual = await sha256HexBuffer(new TextEncoder().encode(text).buffer);
+      if (actual.toLowerCase() !== String(expected).toLowerCase()) {
+        return {
+          mismatch: {
+            status: 'sha_mismatch',
+            mismatchSource: 'core',
+            loaderVersion: meta.loaderVersion,
+            currentVersion: meta.currentVersion,
+            latestVersion: meta.latestVersion,
+            expectedSha: String(expected).toLowerCase(),
+            actualSha: actual.toLowerCase(),
+            mismatchedFiles: [item.label],
+            releaseUrl: meta.releaseUrl
+          }
+        };
+      }
+    }
+  }
+  const synced = await syncUserScriptCore(liveCore.contentJs, liveCore.isolatedJs);
+  if (!synced) {
+    return {
+      disabled: {
+        status: 'user_scripts_disabled',
+        loaderVersion: meta.loaderVersion,
+        currentVersion: meta.currentVersion,
+        extensionId: chrome.runtime.id
+      }
+    };
+  }
+  return { ok: true };
+};
+
+const formatGitHubHttpError = (status) => {
+  if (status === 403 || status === 429) {
+    return `GitHub rate limit reached (HTTP ${status}). Please wait a moment or switch network and retry.`;
+  }
+  return `GitHub returned HTTP ${status}.`;
+};
+
+let _inflightTagInfoPromise = null;
+
+const resolveLatestReleaseInfo = async () => {
+  if (_inflightTagInfoPromise) return _inflightTagInfoPromise;
+
+  _inflightTagInfoPromise = (async () => {
+    let lastError = '';
+
+    // 1. Primary: GitHub web redirect (/releases/latest -> /releases/tag/vX.Y.Z)
+    // Zero usage of the 60 req/hr/IP unauthenticated api.github.com quota.
+    for (const method of ['HEAD', 'GET']) {
+      try {
+        const res = await fetchWithTimeout(GITHUB_LATEST_WEB_URL, {
+          method,
+          redirect: 'follow',
+          cache: 'no-store',
+          headers: method === 'GET' ? { Accept: 'text/html' } : undefined
+        }, 9000);
+        if (method === 'GET' && res.body) {
+          try { res.body.cancel(); } catch (_) {}
+        }
+        const finalUrl = res?.url || '';
+        const tagMatch = finalUrl.match(/\/releases\/tag\/([^/?#]+)/i);
+        if (res.ok && tagMatch && tagMatch[1]) {
+          const rawTag = decodeURIComponent(tagMatch[1]).trim();
+          const latestVersion = rawTag.replace(/^v/i, '');
+          if (latestVersion) {
+            return {
+              ok: true,
+              source: 'web',
+              tagName: rawTag,
+              latestVersion,
+              releaseUrl: `${GITHUB_RELEASES_WEB_URL}/tag/${encodeURIComponent(rawTag)}`,
+              releaseJson: null
+            };
+          }
+        }
+        if (!res.ok) {
+          lastError = formatGitHubHttpError(res.status);
+        }
+      } catch (err) {
+        lastError = err?.name === 'AbortError'
+          ? 'Connection to GitHub timed out.'
+          : (err?.message || lastError);
+      }
+    }
+
+    // 2. Fallback: GitHub REST API (/releases/latest)
+    try {
+      const res = await fetchWithTimeout(GITHUB_LATEST_RELEASE_URL, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store'
+      }, 8000);
+      if (res.ok) {
+        const release = await res.json();
+        const rawTag = String(release?.tag_name || '').trim();
+        const latestVersion = rawTag.replace(/^v/i, '');
+        if (latestVersion) {
+          return {
+            ok: true,
+            source: 'api',
+            tagName: rawTag,
+            latestVersion,
+            releaseUrl: release?.html_url || `${GITHUB_RELEASES_WEB_URL}/tag/${encodeURIComponent(rawTag)}`,
+            releaseJson: release
+          };
+        }
+      } else {
+        lastError = formatGitHubHttpError(res.status);
+      }
+    } catch (err) {
+      if (!lastError) {
+        lastError = err?.name === 'AbortError'
+          ? 'Connection to GitHub API timed out.'
+          : (err?.message || 'Unable to reach GitHub Releases.');
+      }
+    }
+
+    // 3. Secondary fallback: jsDelivr CDN mirror of src/core-config.json
+    try {
+      const res = await fetchWithTimeout(JSDELIVR_CORE_CONFIG_URL, { cache: 'no-store' }, 7000);
+      if (res.ok) {
+        const cfg = await res.json();
+        const latestVersion = String(cfg?.coreVersion || '').replace(/^v/i, '').trim();
+        if (latestVersion) {
+          const rawTag = `v${latestVersion}`;
+          return {
+            ok: true,
+            source: 'jsdelivr',
+            tagName: rawTag,
+            latestVersion,
+            releaseUrl: `${GITHUB_RELEASES_WEB_URL}/tag/${encodeURIComponent(rawTag)}`,
+            releaseJson: null
+          };
+        }
+      }
+    } catch (_) {}
+
+    return {
+      ok: false,
+      error: lastError || 'Unable to reach GitHub Releases.'
+    };
+  })().finally(() => {
+    _inflightTagInfoPromise = null;
+  });
+
+  return _inflightTagInfoPromise;
+};
+
+const fetchOptionalReleaseAssetMeta = async (tagName, existingReleaseJson = null) => {
+  let release = existingReleaseJson;
+  if (!release && tagName) {
+    try {
+      const apiUrl = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/tags/${encodeURIComponent(tagName)}`;
+      const res = await fetchWithTimeout(apiUrl, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store'
+      }, 6000);
+      if (res.ok) {
+        release = await res.json();
+      }
+    } catch (_) {
+      // Ignore API errors (e.g. HTTP 403 rate limit) and fall back to direct asset URLs.
+    }
+  }
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  const coreAsset = assets.find((a) => a?.name === 'core.zip') || null;
+  return coreAsset;
+};
+
+const buildDirectAssetCandidates = (tagName, apiAsset = null) => {
+  const candidates = [];
+  if (apiAsset?.browser_download_url) {
+    candidates.push({
+      name: apiAsset.name || 'core.zip',
+      url: apiAsset.browser_download_url,
+      size: Number(apiAsset.size) || 0,
+      expectedSha: String(apiAsset.digest || '').replace(/^sha256:/i, '').trim()
+    });
+  }
+  if (tagName) {
+    const encTag = encodeURIComponent(tagName);
+    const directCoreUrl = `${GITHUB_RELEASES_WEB_URL}/download/${encTag}/core.zip`;
+    if (!candidates.some((c) => c.url === directCoreUrl)) {
+      candidates.push({ name: 'core.zip', url: directCoreUrl, size: 0, expectedSha: '' });
+    }
+  }
+  const latestCoreUrl = `${GITHUB_LATEST_WEB_URL}/download/core.zip`;
+  if (!candidates.some((c) => c.url === latestCoreUrl)) {
+    candidates.push({ name: 'core.zip', url: latestCoreUrl, size: 0, expectedSha: '' });
+  }
+  return candidates;
+};
+
+const performCheckAndVerifyUpdate = async (onProgress = () => {}) => {
   const emit = (percent, title, detail = '') => {
-    try { onProgress({ percent, title, detail }); } catch (_) {}
+    try { onProgress(percent, title, detail); } catch (_) {}
   };
 
   const { loaderVersion, coreVersion: currentVersion, hasLiveCore } = await getVersions();
@@ -354,30 +562,6 @@ const handleCheckAndVerifyUpdate = async (onProgress = () => {}) => {
       extensionId: chrome.runtime.id
     };
   }
-  emit(8, 'Checking for updates...', 'Fetching latest release metadata from GitHub...');
-
-  let release;
-  try {
-    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
-      headers: { Accept: 'application/vnd.github+json' },
-      cache: 'no-store'
-    });
-    if (!res.ok) {
-      return { status: 'offline', loaderVersion, currentVersion, error: `GitHub returned HTTP ${res.status}.` };
-    }
-    release = await res.json();
-  } catch (err) {
-    return { status: 'offline', loaderVersion, currentVersion, error: err?.message || 'Unable to reach GitHub Releases.' };
-  }
-
-  const latestVersion = String(release?.tag_name || '').replace(/^v/i, '');
-  const releaseUrl = release?.html_url || 'https://github.com/cutefishaep/fp-ext/releases';
-  const assets = Array.isArray(release?.assets) ? release.assets : [];
-  const coreAsset =
-    assets.find((a) => a?.name === 'core.zip') ||
-    assets.find((a) => a?.name === 'loader.zip') ||
-    assets.find((a) => /\.zip$/i.test(a?.name || ''));
-  const expectedZipSha = String(coreAsset?.digest || '').replace(/^sha256:/i, '').trim();
 
   let liveCore = null;
   try {
@@ -385,30 +569,107 @@ const handleCheckAndVerifyUpdate = async (onProgress = () => {}) => {
     liveCore = stored?.[LIVE_CORE_STORAGE_KEY] || null;
   } catch (_) {}
 
-  const hasUpdate = Boolean(latestVersion && (!currentVersion || compareVersions(latestVersion, currentVersion) > 0));
-  const needsDownload = Boolean(
-    coreAsset?.browser_download_url &&
-    (
-      hasUpdate ||
-      !hasLiveCore ||
-      (expectedZipSha && liveCore?.zipSha256 && liveCore.zipSha256 !== expectedZipSha.toLowerCase())
-    )
-  );
+  emit(8, 'Checking for updates...', 'Checking latest release version...');
+  const releaseInfo = await resolveLatestReleaseInfo();
 
-  let activeZipSha = liveCore?.zipSha256 || expectedZipSha || '';
+  if (!releaseInfo.ok) {
+    if (hasLiveCore && liveCore) {
+      emit(60, 'GitHub unreachable, verifying cached Core...', 'Checking local Core SHA-256...');
+      const fallbackMeta = {
+        loaderVersion,
+        currentVersion,
+        latestVersion: currentVersion,
+        releaseUrl: GITHUB_RELEASES_WEB_URL
+      };
+      const verified = await verifyAndSyncCachedLiveCore(liveCore, fallbackMeta);
+      if (verified.mismatch) return verified.mismatch;
+      if (verified.disabled) return verified.disabled;
+      emit(100, 'Verified cached Core', '100%');
+      return {
+        status: 'ok',
+        cachedFallback: true,
+        warning: releaseInfo.error,
+        loaderVersion,
+        currentVersion,
+        latestVersion: currentVersion,
+        releaseUrl: GITHUB_RELEASES_WEB_URL,
+        coreSha256: liveCore?.zipSha256 || ''
+      };
+    }
+    return {
+      status: 'offline',
+      loaderVersion,
+      currentVersion,
+      error: releaseInfo.error
+    };
+  }
+
+  const { tagName, latestVersion, releaseUrl, releaseJson } = releaseInfo;
+  const hasUpdate = Boolean(latestVersion && (!currentVersion || compareVersions(latestVersion, currentVersion) > 0));
+  const needsDownload = Boolean(hasUpdate || !hasLiveCore);
+
+  let activeZipSha = liveCore?.zipSha256 || '';
 
   if (needsDownload) {
+    emit(12, 'Preparing download...', `Resolving Core package for v${latestVersion}...`);
+    const apiAsset = await fetchOptionalReleaseAssetMeta(tagName, releaseJson);
+    const candidates = buildDirectAssetCandidates(tagName, apiAsset);
+
+    let zipBuf = null;
+    let chosenCandidate = null;
+    let lastDownloadErr = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i];
+      try {
+        zipBuf = await streamFetchWithProgress(
+          cand.url,
+          cand.size,
+          16,
+          74,
+          `Downloading ${cand.name}...`,
+          emit
+        );
+        chosenCandidate = cand;
+        break;
+      } catch (err) {
+        lastDownloadErr = err;
+      }
+    }
+
+    if (!zipBuf || !chosenCandidate) {
+      if (hasLiveCore && liveCore) {
+        emit(65, 'Download failed, verifying cached Core...', 'Checking local Core SHA-256...');
+        const fallbackMeta = { loaderVersion, currentVersion, latestVersion, releaseUrl };
+        const verified = await verifyAndSyncCachedLiveCore(liveCore, fallbackMeta);
+        if (verified.mismatch) return verified.mismatch;
+        if (verified.disabled) return verified.disabled;
+        emit(100, 'Verified cached Core', '100%');
+        return {
+          status: 'ok',
+          cachedFallback: true,
+          updateDeferred: true,
+          warning: lastDownloadErr?.message || 'Failed to download Core update from GitHub.',
+          loaderVersion,
+          currentVersion,
+          latestVersion,
+          releaseUrl,
+          coreSha256: liveCore?.zipSha256 || ''
+        };
+      }
+      return {
+        status: 'offline',
+        loaderVersion,
+        currentVersion,
+        latestVersion,
+        error: lastDownloadErr?.message || 'Failed to download Core package from GitHub Releases.'
+      };
+    }
+
     try {
-      const assetLabel = coreAsset.name || 'core.zip';
-      const zipBuf = await streamFetchWithProgress(
-        coreAsset.browser_download_url,
-        coreAsset.size,
-        16,
-        74,
-        `Downloading ${assetLabel}...`,
-        emit
-      );
-      emit(78, 'Verifying package SHA-256...', `${assetLabel} · Computing SHA-256...`);
+      const assetLabel = chosenCandidate.name || 'core.zip';
+      const expectedZipSha = chosenCandidate.expectedSha || '';
+      emit(78, 'Verifying package SHA-256...', `${assetLabel} - Computing SHA-256...`);
       const actualZipSha = await sha256HexBuffer(zipBuf);
 
       if (expectedZipSha && actualZipSha.toLowerCase() !== expectedZipSha.toLowerCase()) {
@@ -438,6 +699,16 @@ const handleCheckAndVerifyUpdate = async (onProgress = () => {}) => {
         ? JSON.parse(new TextDecoder().decode(entries['integrity.json']))
         : null;
       const integrityFiles = integrityData?.files || null;
+      if (!expectedZipSha && !integrityFiles) {
+        return {
+          status: 'offline',
+          loaderVersion,
+          currentVersion,
+          latestVersion,
+          error: `Release package (${assetLabel}) is missing integrity metadata.`
+        };
+      }
+
       const meta = { loaderVersion, currentVersion, latestVersion, releaseUrl };
 
       emit(90, 'Verifying Core SHA-256...', 'Checking content.css, content.js & isolated.js...');
@@ -499,37 +770,15 @@ const handleCheckAndVerifyUpdate = async (onProgress = () => {}) => {
         loaderVersion,
         currentVersion,
         latestVersion,
-        error: err?.message || 'Failed to download & verify Core package.'
+        error: err?.message || 'Failed to verify Core package.'
       };
     }
-  } else if (hasLiveCore) {
+  } else if (hasLiveCore && liveCore) {
     emit(55, 'Verifying cached Core...', 'Checking live Core SHA-256...');
-    const cachedChecks = [
-      { key: 'css', shaKey: 'cssSha256', label: 'content.css (cached)' },
-      { key: 'contentJs', shaKey: 'contentJsSha256', label: 'content.js (cached)' },
-      { key: 'isolatedJs', shaKey: 'isolatedJsSha256', label: 'isolated.js (cached)' }
-    ];
-    for (const item of cachedChecks) {
-      const text = liveCore?.[item.key];
-      const expected = liveCore?.[item.shaKey];
-      if (text && expected) {
-        const actual = await sha256HexBuffer(new TextEncoder().encode(text).buffer);
-        if (actual.toLowerCase() !== String(expected).toLowerCase()) {
-          return {
-            status: 'sha_mismatch',
-            mismatchSource: 'core',
-            loaderVersion,
-            currentVersion,
-            latestVersion,
-            expectedSha: String(expected).toLowerCase(),
-            actualSha: actual.toLowerCase(),
-            mismatchedFiles: [item.label],
-            releaseUrl
-          };
-        }
-      }
-    }
-    await syncUserScriptCore(liveCore.contentJs, liveCore.isolatedJs);
+    const meta = { loaderVersion, currentVersion, latestVersion, releaseUrl };
+    const verified = await verifyAndSyncCachedLiveCore(liveCore, meta);
+    if (verified.mismatch) return verified.mismatch;
+    if (verified.disabled) return verified.disabled;
   } else {
     return {
       status: 'offline',
@@ -560,30 +809,77 @@ const handleCheckAndVerifyUpdate = async (onProgress = () => {}) => {
   };
 };
 
-const handleCheckUpdateStatus = async () => {
+let _inflightUpdatePromise = null;
+const _inflightProgressListeners = new Set();
+
+const handleCheckAndVerifyUpdate = (onProgress = null) => {
+  if (typeof onProgress === 'function') {
+    _inflightProgressListeners.add(onProgress);
+  }
+  if (_inflightUpdatePromise) {
+    return _inflightUpdatePromise.finally(() => {
+      if (typeof onProgress === 'function') {
+        _inflightProgressListeners.delete(onProgress);
+      }
+    });
+  }
+
+  const broadcastProgress = (percent, title, detail = '') => {
+    for (const fn of _inflightProgressListeners) {
+      try { fn({ percent, title, detail }); } catch (_) {}
+    }
+  };
+
+  _inflightUpdatePromise = performCheckAndVerifyUpdate(broadcastProgress).finally(() => {
+    _inflightUpdatePromise = null;
+    _inflightProgressListeners.clear();
+  });
+
+  return _inflightUpdatePromise;
+};
+
+const handleCheckUpdateStatus = async (force = false) => {
   const { loaderVersion, coreVersion, hasLiveCore } = await getVersions();
   let latestVersion = '';
-  let releaseUrl = 'https://github.com/cutefishaep/fp-ext/releases';
+  let releaseUrl = GITHUB_RELEASES_WEB_URL;
+  let cached = null;
+
   try {
-    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
-      headers: { Accept: 'application/vnd.github+json' },
-      cache: 'no-store'
-    });
-    if (res.ok) {
-      const release = await res.json();
-      latestVersion = String(release?.tag_name || '').replace(/^v/i, '');
-      releaseUrl = release?.html_url || releaseUrl;
-    }
+    const stored = await chrome.storage?.local?.get(LOCAL_UPDATE_CACHE_KEY);
+    cached = stored?.[LOCAL_UPDATE_CACHE_KEY] || null;
   } catch (_) {}
 
-  if (!latestVersion) {
-    try {
-      const stored = await chrome.storage?.local?.get(LOCAL_UPDATE_CACHE_KEY);
-      const cached = stored?.[LOCAL_UPDATE_CACHE_KEY];
-      if (cached?.latestVersion) {
-        latestVersion = String(cached.latestVersion).replace(/^v/i, '');
-      }
-    } catch (_) {}
+  const isCacheFresh = Boolean(
+    !force &&
+    cached?.latestVersion &&
+    cached?.checkedAt &&
+    (Date.now() - Number(cached.checkedAt) < UPDATE_STATUS_CACHE_TTL_MS)
+  );
+
+  if (isCacheFresh) {
+    latestVersion = String(cached.latestVersion).replace(/^v/i, '');
+    releaseUrl = cached.releaseUrl || releaseUrl;
+  } else {
+    const info = await resolveLatestReleaseInfo();
+    if (info.ok && info.latestVersion) {
+      latestVersion = info.latestVersion;
+      releaseUrl = info.releaseUrl || releaseUrl;
+      try {
+        await chrome.storage?.local?.set({
+          [LOCAL_UPDATE_CACHE_KEY]: {
+            ...(cached || {}),
+            checkedAt: Date.now(),
+            loaderVersion,
+            currentVersion: coreVersion,
+            latestVersion,
+            releaseUrl
+          }
+        });
+      } catch (_) {}
+    } else if (cached?.latestVersion) {
+      latestVersion = String(cached.latestVersion).replace(/^v/i, '');
+      releaseUrl = cached.releaseUrl || releaseUrl;
+    }
   }
 
   const hasUpdate = Boolean(latestVersion && (!hasLiveCore || !coreVersion || compareVersions(latestVersion, coreVersion) > 0));
@@ -927,7 +1223,7 @@ const handleRuntimeMessage = (message, sender, sendResponse) => {
   }
 
   if (message.type === 'CHECK_UPDATE_STATUS') {
-    handleCheckUpdateStatus()
+    handleCheckUpdateStatus(Boolean(message.force))
       .then((result) => sendResponse(result))
       .catch(() => getVersions().then((v) => sendResponse({
         ok: false,

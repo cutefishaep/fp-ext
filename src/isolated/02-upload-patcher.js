@@ -183,7 +183,7 @@
     if (_uploadVersionState.hasUpdate) {
       const nextVer = _uploadVersionState.latestVersion ? `v${_uploadVersionState.latestVersion}` : 'latest';
       const curVer = _uploadVersionState.coreVersion ? ` (current v${_uploadVersionState.coreVersion})` : '';
-      badge.title = `Update available: ${nextVer}${curVer} — Click to update & refresh`;
+      badge.title = `Update available: ${nextVer}${curVer} - Click to update & refresh`;
       badge.innerHTML = `
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
           <path d="M5 20h14v-2H5v2zm14-11h-4V3H9v6H5l7 7 7-7z"/>
@@ -195,10 +195,12 @@
 
     const verLabel = _uploadVersionState.coreVersion ? `v${escapeHtmlAttr(_uploadVersionState.coreVersion)}` : 'v...';
     badge.title = _uploadVersionState.coreVersion
-      ? `Fish Acceleration Core v${_uploadVersionState.coreVersion} — Click to check for updates`
+      ? `Fish Acceleration Core v${_uploadVersionState.coreVersion} - Click to check for updates`
       : 'Check for updates';
     badge.innerHTML = `<span>${verLabel}</span>`;
   };
+
+  const UPLOAD_BADGE_CHECK_TTL_MS = 5 * 60 * 1000;
 
   const refreshUploadVersionBadge = async (force = false) => {
     if (!_uploadVersionState.coreVersion) {
@@ -210,13 +212,13 @@
     }
 
     const now = Date.now();
-    if (!force && _lastVersionCheckAt && (now - _lastVersionCheckAt < 30000)) {
+    if (!force && _lastVersionCheckAt && (now - _lastVersionCheckAt < UPLOAD_BADGE_CHECK_TTL_MS)) {
       renderUploadVersionBadge();
       return;
     }
     _lastVersionCheckAt = now;
 
-    const status = await sendRuntimeMsg({ type: 'CHECK_UPDATE_STATUS' });
+    const status = await sendRuntimeMsg({ type: 'CHECK_UPDATE_STATUS', force: Boolean(force) });
     if (status) {
       if (status.coreVersion) _uploadVersionState.coreVersion = String(status.coreVersion);
       _uploadVersionState.latestVersion = status.latestVersion ? String(status.latestVersion) : '';
@@ -234,7 +236,7 @@
       renderUploadVersionBadge();
 
       const res = await sendRuntimeMsg({ type: 'CHECK_AND_VERIFY_UPDATE' });
-      if (res?.status === 'updated' || res?.status === 'ok') {
+      if ((res?.status === 'updated' || res?.status === 'ok') && !res?.cachedFallback) {
         await sendRuntimeMsg({ type: 'APPROVE_SESSION', bypassed: false });
         window.location.reload();
         return;
@@ -248,8 +250,9 @@
       _uploadVersionState.updating = false;
       renderUploadVersionBadge();
       const badge = document.getElementById('m3-upload-version-badge');
-      if (badge && res?.error) {
-        badge.title = `Update failed: ${res.error} — Click to retry`;
+      const errMsg = res?.warning || res?.error;
+      if (badge && errMsg) {
+        badge.title = `Update failed: ${errMsg} - Click to retry`;
       }
       return;
     }

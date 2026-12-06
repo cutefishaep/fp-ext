@@ -158,6 +158,12 @@
     }
 
     if (versionPill && res.currentVersion) versionPill.textContent = `Core v${res.currentVersion}`;
+    if (res.cachedFallback) {
+      statusTitle.textContent = 'Verified (Local Core)';
+      statusDesc.textContent = `GitHub unreachable - opening TikTok Studio with verified Core v${res.currentVersion}...`;
+      setTimeout(() => proceedToStudio(false), 350);
+      return;
+    }
     statusTitle.textContent = 'Verified';
     statusDesc.textContent = `Core v${res.currentVersion} matches SHA-256. Opening TikTok Studio...`;
     setTimeout(() => proceedToStudio(false), 250);

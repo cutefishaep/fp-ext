@@ -19,7 +19,7 @@
   const versionPill = document.getElementById('version-pill');
   const loaderVersionEl = document.getElementById('loader-version');
   if (loaderVersionEl) loaderVersionEl.textContent = `Loader v${manifest.version}`;
-  if (versionPill) versionPill.textContent = 'Core —';
+  if (versionPill) versionPill.textContent = 'Core -';
 
   chrome.runtime.sendMessage({ type: 'GET_VERSIONS' }, (v) => {
     if (v?.coreVersion && versionPill) versionPill.textContent = `Core v${v.coreVersion}`;
@@ -160,6 +160,12 @@
     }
 
     if (versionPill && res.currentVersion) versionPill.textContent = `Core v${res.currentVersion}`;
+    if (res.cachedFallback) {
+      statusTitle.textContent = 'Verified (Cached Core)';
+      statusDesc.textContent = `GitHub unreachable - opening TikTok Studio with verified Core v${res.currentVersion}...`;
+      setTimeout(() => proceedToStudio(false), 350);
+      return;
+    }
     statusTitle.textContent = 'Verified';
     statusDesc.textContent = `Core v${res.currentVersion} matches SHA-256. Opening TikTok Studio...`;
     setTimeout(() => proceedToStudio(false), 250);

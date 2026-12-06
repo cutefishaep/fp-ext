@@ -6,7 +6,7 @@
   const versionPill = document.getElementById('version-pill');
   const loaderVersionEl = document.getElementById('loader-version');
   if (loaderVersionEl) loaderVersionEl.textContent = `Loader v${manifest.version}`;
-  if (versionPill) versionPill.textContent = 'Core —';
+  if (versionPill) versionPill.textContent = 'Core -';
 
   chrome.runtime.sendMessage({ type: 'GET_VERSIONS' }, (v) => {
     if (v?.coreVersion && versionPill) versionPill.textContent = `Core v${v.coreVersion}`;
@@ -137,6 +137,21 @@
     }
 
     if (versionPill && res.currentVersion) versionPill.textContent = `Core v${res.currentVersion}`;
+    if (res.cachedFallback) {
+      statusTitle.textContent = res.updateDeferred
+        ? `Update deferred (Core v${res.currentVersion})`
+        : `Using cached Core v${res.currentVersion}`;
+      statusDesc.textContent = res.warning
+        ? `${res.warning} Local Core SHA-256 verified.`
+        : `Could not reach GitHub Releases. Local Core v${res.currentVersion} is verified and active.`;
+      if (res.coreSha256) {
+        shaBox.innerHTML = `<span class="m3-sha-label">SHA-256:</span> ${res.coreSha256}`;
+        shaBox.classList.remove('hidden');
+      }
+      addButton('Retry', 'm3-btn-secondary', runCheck);
+      addButton('Open TikTok Studio', 'm3-btn-primary', () => openStudio(false));
+      return;
+    }
     statusTitle.textContent = 'Up to date';
     statusDesc.textContent = `Core v${res.currentVersion} is verified and ready.`;
     if (res.coreSha256) {
